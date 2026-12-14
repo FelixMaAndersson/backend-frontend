@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownToLine, ArrowUpRight, Disc3, LockKeyhole, LogIn, LogOut, PackageSearch, Search } from 'lucide-react'
-import { ApiError, describeError, getProduct, getStock, type Product, type Stock } from './api'
+import { ApiError, describeError, getProduct, getStock, registerMusicStock, type Product, type Stock, type StockInput } from './api'
 import { positiveId } from './ids'
 import { CatalogSearchResults } from './CatalogSearchResults'
 import { InStockProducts } from './InStockProducts'
@@ -90,6 +90,8 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
   const [stock, setStock] = useState<Stock[] | null>(null)
   const [lookupError, setLookupError] = useState('')
   const [lookingUp, setLookingUp] = useState(false)
+  const [inventoryRevision, setInventoryRevision] = useState(0)
+  const currentProduct = useRef<number | null>(null)
   const stockResult = useRef<HTMLDivElement>(null)
 
   function showError(error: unknown, action: 'product' | 'stock') {
@@ -105,6 +107,7 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
     if (lookingUp) return
     setLookupError('')
     setLookingUp(true)
+    currentProduct.current = id
     setProduct(null)
     setStock(null)
     try {
@@ -119,6 +122,27 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
     } finally {
       setLookingUp(false)
     }
+  }
+
+  async function addStock(id: number, input: StockInput, jwt: string) {
+    let warning: string | undefined
+    try {
+      await registerMusicStock(id, input, jwt)
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpire()
+      if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) throw failure
+      warning = 'Påfyllningen kunde inte bekräftas. Kontrollera saldot och slå upp produkten på nytt innan du lägger till fler.'
+    }
+
+    setInventoryRevision(value => value + 1)
+    try {
+      const rows = await getStock(id, jwt)
+      if (currentProduct.current === id) setStock(rows)
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpire()
+      return warning ?? 'Exemplaren lades till, men saldot kunde inte hämtas. Hämta saldot på nytt innan du lägger till fler.'
+    }
+    return warning
   }
 
   function lookup(event: FormEvent<HTMLFormElement>) {
@@ -155,6 +179,7 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
           setSearchMode('id')
           setQuery('')
           setProductId(String(id))
+          currentProduct.current = null
           setProduct(null)
           setStock(null)
           setLookupError('')
@@ -195,7 +220,10 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
           </aside>
         </div>
         <div aria-live="polite" ref={stockResult}>
-          {product && <section className="results"><ProductDetails product={product} created={false} />{stock && <StockTable rows={stock} />}</section>}
+          {product && <section className="results">
+            <ProductDetails product={product} created={false} />
+            {stock && <StockTable key={product.id} rows={stock} onAddStock={token ? (input) => addStock(product.id, input, token) : undefined} />}
+          </section>}
         </div>
         {token && (query
           ? <CatalogSearchResults token={token} query={query} onExpire={onExpire} lookingUp={lookingUp} onSelect={openProduct} onClear={() => {
@@ -203,7 +231,7 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
               setSearchText('')
               setLookupError('')
             }} />
-          : <InStockProducts token={token} onExpire={onExpire} lookingUp={lookingUp} onSelect={openProduct} />
+          : <InStockProducts key={inventoryRevision} token={token} onExpire={onExpire} lookingUp={lookingUp} onSelect={openProduct} />
         )}
       </>}
     </>

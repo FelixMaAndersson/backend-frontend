@@ -20,6 +20,7 @@ export interface Product {
 
 export interface Stock {
   stockItemId: number
+  itemType?: StockInput['itemType']
   mediaCondition: string | null
   sleeveCondition: string | null
   price: number

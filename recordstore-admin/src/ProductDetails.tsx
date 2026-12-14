@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Disc3, ExternalLink } from 'lucide-react'
-import type { Product, Stock } from './api'
+import type { Product, Stock, StockInput } from './api'
+import { AddStockForm, restockVariant } from './AddStockForm'
 
 export function ProductDetails({ product, created }: { product: Product; created: boolean }) {
   const [failedCover, setFailedCover] = useState<string | null>(null)
@@ -46,7 +47,10 @@ export function ProductDetails({ product, created }: { product: Product; created
 
 const formatPrice = new Intl.NumberFormat('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-export function StockTable({ rows }: { rows: Stock[] }) {
+export function StockTable({ rows, onAddStock }: {
+  rows: Stock[]
+  onAddStock?: (input: StockInput) => Promise<string | undefined>
+}) {
   const available = rows.reduce((total, row) => total + row.availableQuantity, 0)
   return (
     <section className="stock-result" aria-labelledby="stock-heading">
@@ -54,15 +58,23 @@ export function StockTable({ rows }: { rows: Stock[] }) {
       {rows.length === 0 ? <p className="muted">Produkten har inga lagerposter.</p> :
         <div className="table-scroll" tabIndex={0} role="region" aria-label="Lagerposter">
           <table>
-            <thead><tr><th>Lagerpost</th><th>Media</th><th>Omslag</th><th>Pris</th><th>Antal</th><th>Reserverade</th><th>Tillgängliga</th></tr></thead>
-            <tbody>{rows.map((row) => (
-              <tr key={row.stockItemId}>
-                <th scope="row">#{row.stockItemId}</th>
-                <td>{row.mediaCondition ?? '—'}</td><td>{row.sleeveCondition ?? '—'}</td>
-                <td>{formatPrice.format(row.price)}</td><td>{row.quantity}</td>
-                <td>{row.reservedQuantity}</td><td>{row.availableQuantity}</td>
-              </tr>
-            ))}</tbody>
+            <thead><tr><th>Lagerpost</th><th>Media</th><th>Omslag</th><th>Pris</th><th>Antal</th><th>Reserverade</th><th>Tillgängliga</th>{onAddStock && <th>Lägg till exemplar</th>}</tr></thead>
+            <tbody>{rows.map((row) => {
+              const variant = restockVariant(row)
+              return (
+                <tr key={row.stockItemId}>
+                  <th scope="row">#{row.stockItemId}</th>
+                  <td>{row.mediaCondition ?? '—'}</td><td>{row.sleeveCondition ?? '—'}</td>
+                  <td>{formatPrice.format(row.price)}</td><td>{row.quantity}</td>
+                  <td>{row.reservedQuantity}</td><td>{row.availableQuantity}</td>
+                  {onAddStock && <td>
+                    {variant
+                      ? <AddStockForm row={row} variant={variant} onAddStock={onAddStock} />
+                      : <small className="add-stock-feedback">Lagerpostens typ, skick eller pris kan inte återanvändas för påfyllning.</small>}
+                  </td>}
+                </tr>
+              )
+            })}</tbody>
           </table>
         </div>}
     </section>

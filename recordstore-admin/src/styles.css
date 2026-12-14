@@ -180,3 +180,9 @@ dialog::backdrop { background: #1c2016ad; }
 .stock-search-mode legend { font-weight: 700; font-size: 14px; padding: 0; margin-bottom: 10px; }
 .stock-search-mode label { display: flex; align-items: center; gap: 5px; margin: 0; }
 .stock-search-mode input { width: auto; min-height: auto; accent-color: #676f26; }
+
+.stock-result .add-stock-form { display: flex; align-items: center; gap: 4px; margin: 0; }
+.add-stock-form input { width: 76px; min-height: 36px; padding: 5px 8px; }
+.add-stock-form .icon-button { min-width: 34px; min-height: 34px; border: 1px solid var(--line); border-radius: 4px; }
+.add-stock-feedback { display: block; min-width: 132px; max-width: 190px; margin-top: 4px; white-space: normal; color: var(--muted); }
+.add-stock-feedback[role=alert] { color: #962e2b; }
