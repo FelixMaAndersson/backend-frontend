@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { ArrowDownToLine, ArrowUpRight, Disc3, LockKeyhole, LogIn, LogOut, PackageSearch, Search } from 'lucide-react'
 import { ApiError, describeError, getProduct, getStock, type Product, type Stock } from './api'
 import { positiveId } from './ids'
+import { CatalogSearchResults } from './CatalogSearchResults'
 import { InStockProducts } from './InStockProducts'
 import { LoginDialog, type Session } from './LoginDialog'
 import { ProductDetails, StockTable } from './ProductDetails'
@@ -81,7 +82,10 @@ function App() {
 }
 
 function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: string; onLogin: () => void; onExpire: () => void }) {
+  const [searchMode, setSearchMode] = useState<'id' | 'name'>('id')
   const [productId, setProductId] = useState('')
+  const [searchText, setSearchText] = useState('')
+  const [query, setQuery] = useState('')
   const [product, setProduct] = useState<Product | null>(null)
   const [stock, setStock] = useState<Stock[] | null>(null)
   const [lookupError, setLookupError] = useState('')
@@ -120,15 +124,36 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
   function lookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!token) return onLogin()
+    if (searchMode === 'name') {
+      const term = searchText.trim()
+      if (!term) {
+        setLookupError('Ange artist eller skivnamn.')
+        return
+      }
+      setLookupError('')
+      setProduct(null)
+      setStock(null)
+      setQuery(term)
+      return
+    }
+
     const id = positiveId(productId.trim())
     if (id) void lookupProduct(id)
     else setLookupError('Ange ett giltigt produkt-ID.')
+  }
+
+  function openProduct(id: number) {
+    setProductId(String(id))
+    void lookupProduct(id)
+    stockResult.current?.scrollIntoView({ block: 'start' })
   }
 
   return (
     <>
       <div className="workspace registration-layout" hidden={view !== 'import'}>
         <StockRegistrationWizard token={token} onLogin={onLogin} onExpire={onExpire} onStock={(id) => {
+          setSearchMode('id')
+          setQuery('')
           setProductId(String(id))
           setProduct(null)
           setStock(null)
@@ -147,9 +172,19 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
             <h2 id="stock-form-heading">Produkt &amp; lager</h2>
             <p className="muted">Slå upp en produkt och se butikens aktuella lagersaldo.</p>
             <form onSubmit={lookup}>
-              <label htmlFor="product">Produkt-ID</label>
-              <input id="product" inputMode="numeric" autoComplete="off" placeholder="t.ex. 42" value={productId} onChange={(event) => setProductId(event.target.value)} />
-              <div className="form-actions"><button className="primary" disabled={lookingUp}>{lookingUp ? 'Hämtar…' : 'Hämta produkt & lager'}<Search size={18} /></button></div>
+              <fieldset className="stock-search-mode" disabled={lookingUp}>
+                <legend>Sök på</legend>
+                <label><input type="radio" name="stock-search-mode" checked={searchMode === 'id'} onChange={() => { setSearchMode('id'); setQuery(''); setLookupError('') }} /> Produkt-ID</label>
+                <label><input type="radio" name="stock-search-mode" checked={searchMode === 'name'} onChange={() => { setSearchMode('name'); setLookupError('') }} /> Artist eller skivnamn</label>
+              </fieldset>
+              {searchMode === 'id' ? <>
+                <label htmlFor="product">Produkt-ID</label>
+                <input id="product" inputMode="numeric" autoComplete="off" placeholder="t.ex. 42" value={productId} onChange={(event) => setProductId(event.target.value)} />
+              </> : <>
+                <label htmlFor="product-name">Artist eller skivnamn</label>
+                <input id="product-name" type="search" autoComplete="off" value={searchText} onChange={(event) => setSearchText(event.target.value)} />
+              </>}
+              <div className="form-actions"><button className="primary" disabled={lookingUp}>{lookingUp ? 'Hämtar…' : searchMode === 'id' ? 'Hämta produkt & lager' : 'Sök i katalogen'}<Search size={18} /></button></div>
               {lookupError && <p role="alert" className="error">{lookupError}</p>}
             </form>
             {!token && <p className="access"><LockKeyhole size={14} /> Administratörsinloggning krävs.</p>}
@@ -162,11 +197,14 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
         <div aria-live="polite" ref={stockResult}>
           {product && <section className="results"><ProductDetails product={product} created={false} />{stock && <StockTable rows={stock} />}</section>}
         </div>
-        {token && <InStockProducts token={token} onExpire={onExpire} lookingUp={lookingUp} onSelect={(id) => {
-          setProductId(String(id))
-          void lookupProduct(id)
-          stockResult.current?.scrollIntoView({ block: 'start' })
-        }} />}
+        {token && (query
+          ? <CatalogSearchResults token={token} query={query} onExpire={onExpire} lookingUp={lookingUp} onSelect={openProduct} onClear={() => {
+              setQuery('')
+              setSearchText('')
+              setLookupError('')
+            }} />
+          : <InStockProducts token={token} onExpire={onExpire} lookingUp={lookingUp} onSelect={openProduct} />
+        )}
       </>}
     </>
   )
