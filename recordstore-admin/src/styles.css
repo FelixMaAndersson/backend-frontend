@@ -166,3 +166,12 @@ dialog::backdrop { background: #1c2016ad; }
 .registration-layout .wizard-inputs { margin-top: 18px; }
 .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13px; }
 .pagination .session-button { margin-left: 0; }
+
+.in-stock-list { list-style: none; padding: 0; margin: 15px 0; }
+.in-stock-list li { border-top: 1px solid var(--line); }
+.in-stock-list li:last-child { border-bottom: 1px solid var(--line); }
+.in-stock-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 10px 6px; border: 0; background: transparent; color: var(--ink); text-align: left; }
+.in-stock-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.in-stock-row:hover { background: #eeede3; }
+.in-stock-row small { display: block; margin-top: 3px; color: var(--muted); }
+.in-stock-quantity { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }

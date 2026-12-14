@@ -1,15 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowDownToLine, ArrowUpRight, Disc3, LockKeyhole, LogIn, LogOut, PackageSearch, Search } from 'lucide-react'
 import { ApiError, describeError, getProduct, getStock, type Product, type Stock } from './api'
 import { positiveId } from './ids'
+import { InStockProducts } from './InStockProducts'
 import { LoginDialog, type Session } from './LoginDialog'
 import { ProductDetails, StockTable } from './ProductDetails'
 import { StockRegistrationWizard } from './StockRegistrationWizard'
 import './styles.css'
 
 type View = 'import' | 'stock'
-const getView = (): View => window.location.hash === '#produkt-lager' ? 'stock' : 'import'
+function getView(): View {
+  const { hash, pathname } = window.location
+  return (hash ? hash === '#produkt-lager' : /^\/produkt-lager\/?$/.test(pathname)) ? 'stock' : 'import'
+}
 
 function App() {
   const [view, setView] = useState<View>(getView)
@@ -24,11 +28,12 @@ function App() {
     return () => window.removeEventListener('hashchange', updateView)
   }, [])
 
-  function endSession(expired = false) {
+  const endSession = useCallback((expired = false) => {
     setSession(null)
     if (!expired) setWorkspaceKey((key) => key + 1)
     setNotice(expired ? 'Sessionen har gått ut. Logga in igen.' : '')
-  }
+  }, [])
+  const expireSession = useCallback(() => endSession(true), [endSession])
 
   return (
     <>
@@ -59,7 +64,7 @@ function App() {
         </nav>
 
         {notice && <p className="error session-notice" role="alert">{notice}</p>}
-        <Workspace key={workspaceKey} view={view} token={session?.token} onLogin={() => setLoginOpen(true)} onExpire={() => endSession(true)} />
+        <Workspace key={workspaceKey} view={view} token={session?.token} onLogin={() => setLoginOpen(true)} onExpire={expireSession} />
       </main>
       <footer className="footer shell">
         <span><Disc3 size={15} /> <strong>recordstore®</strong></span>
@@ -81,6 +86,7 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
   const [stock, setStock] = useState<Stock[] | null>(null)
   const [lookupError, setLookupError] = useState('')
   const [lookingUp, setLookingUp] = useState(false)
+  const stockResult = useRef<HTMLDivElement>(null)
 
   function showError(error: unknown, action: 'product' | 'stock') {
     if (error instanceof ApiError && error.status === 401) {
@@ -90,16 +96,10 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
     setLookupError(describeError(error, action))
   }
 
-  async function lookup(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function lookupProduct(id: number) {
     if (!token) return onLogin()
     if (lookingUp) return
     setLookupError('')
-    const id = positiveId(productId.trim())
-    if (!id) {
-      setLookupError('Ange ett giltigt produkt-ID.')
-      return
-    }
     setLookingUp(true)
     setProduct(null)
     setStock(null)
@@ -115,6 +115,14 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
     } finally {
       setLookingUp(false)
     }
+  }
+
+  function lookup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!token) return onLogin()
+    const id = positiveId(productId.trim())
+    if (id) void lookupProduct(id)
+    else setLookupError('Ange ett giltigt produkt-ID.')
   }
 
   return (
@@ -151,9 +159,14 @@ function Workspace({ view, token, onLogin, onExpire }: { view: View; token?: str
             <p className="muted">Produkt-ID visas när du har lagt till skivor i lagret.</p>
           </aside>
         </div>
-        <div aria-live="polite">
+        <div aria-live="polite" ref={stockResult}>
           {product && <section className="results"><ProductDetails product={product} created={false} />{stock && <StockTable rows={stock} />}</section>}
         </div>
+        {token && <InStockProducts token={token} onExpire={onExpire} lookingUp={lookingUp} onSelect={(id) => {
+          setProductId(String(id))
+          void lookupProduct(id)
+          stockResult.current?.scrollIntoView({ block: 'start' })
+        }} />}
       </>}
     </>
   )

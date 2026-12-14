@@ -34,14 +34,14 @@ export class ApiError extends Error {
   }
 }
 
-async function fetchApi(path: string, method: 'GET' | 'POST', token?: string, body?: object): Promise<Response> {
+async function fetchApi(path: string, method: 'GET' | 'POST', token?: string, body?: object, signal?: AbortSignal): Promise<Response> {
   const headers = new Headers({ Accept: 'application/json' })
   if (token) headers.set('Authorization', 'Bearer ' + token)
   if (body) headers.set('Content-Type', 'application/json')
 
   let response: Response
   try {
-    response = await fetch(path, { method, headers, body: body && JSON.stringify(body) })
+    response = await fetch(path, { method, headers, body: body && JSON.stringify(body), signal })
   } catch {
     throw new ApiError(0, '')
   }
@@ -53,8 +53,8 @@ async function fetchApi(path: string, method: 'GET' | 'POST', token?: string, bo
   throw new ApiError(response.status === 500 && data === null ? 502 : response.status, message)
 }
 
-async function request<T>(path: string, method: 'GET' | 'POST', token?: string, body?: object): Promise<T> {
-  const response = await fetchApi(path, method, token, body)
+async function request<T>(path: string, method: 'GET' | 'POST', token?: string, body?: object, signal?: AbortSignal): Promise<T> {
+  const response = await fetchApi(path, method, token, body, signal)
   const data = await response.json().catch(() => null)
   if (data === null) throw new ApiError(response.status, '')
   return data as T
@@ -111,8 +111,12 @@ export function getRelease(id: number, token: string) {
   return request<Release>(releasesPath + '/' + id, 'GET', token)
 }
 
+export function getProducts(token: string, signal?: AbortSignal) {
+  return request<Product[]>(productsPath, 'GET', token, undefined, signal)
+}
+
 export async function findProductByRelease(id: number, token: string) {
-  const products = await request<Product[]>(productsPath, 'GET', token)
+  const products = await getProducts(token)
   return products.find(product => product.discogsReleaseId === id) ?? null
 }
 
@@ -144,8 +148,8 @@ export function getProduct(id: number, token: string) {
   return request<Product>(productsPath + '/' + id, 'GET', token)
 }
 
-export function getStock(id: number, token: string) {
-  return request<Stock[]>(productsPath + '/' + id + '/stock', 'GET', token)
+export function getStock(id: number, token: string, signal?: AbortSignal) {
+  return request<Stock[]>(productsPath + '/' + id + '/stock', 'GET', token, undefined, signal)
 }
 
 export function describeError(error: unknown, action: 'login' | 'import' | 'product' | 'stock') {
