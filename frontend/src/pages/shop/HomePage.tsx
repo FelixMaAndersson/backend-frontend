@@ -80,7 +80,7 @@ export default function HomePage() {
     const { data: records, loading, error, retry } = useShopData(getHomeCatalog)
     const campaigns = useShopData(getHomeCampaigns)
     const featured = records?.slice(0, 4) ?? []
-    const highlights = records?.slice(4, 12) ?? []
+    const highlights = [...(records?.slice(4, 12) ?? []), ...featured].slice(0, 8)
     const byId = new Map(records?.map(record => [record.id, record]))
 
     return (
@@ -117,7 +117,7 @@ export default function HomePage() {
                     title="Ur katalogen"
                     label="Skivor i katalogen"
                     to="/skivor"
-                    slides={(highlights.length ? highlights : featured).map(record => <RecordCard key={record.id} record={record} />)}
+                    slides={highlights.map(record => <RecordCard key={record.id} record={record} />)}
                 />
             )}
             {records && campaigns.data?.map(campaign => (
