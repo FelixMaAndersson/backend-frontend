@@ -5,6 +5,7 @@ import { offerLabel, recordsInCampaign } from "./campaignPresentation"
 import { CatalogCarousel } from "./CatalogCarousel"
 import { RecordCard, RecordSleeve } from "./RecordCard"
 import { ShopFeedback } from "./ShopFeedback"
+import { UsedRecordBadge } from "./UsedRecordBadge"
 import { getCampaigns, getCatalog, type ShopRecord } from "./shopApi"
 import { catalogLabel, eyebrow, mediaLabel, shopHeading, shopWidth } from "./shopPresentation"
 import { stockPrice } from "./stockPrice"
@@ -66,7 +67,7 @@ function FeaturedRecord({ record }: { record: ShopRecord }) {
                     {artistNames(record.artists) || record.albumTitle}
                 </h2>
                 {record.artists.length > 0 && <p className="mt-2 text-xl sm:text-2xl">{record.albumTitle}</p>}
-                <p className={`${tag} mt-4`}>{record.articleNumber}</p>
+                <UsedRecordBadge conditions={[price?.mediaCondition]} className="mt-4" />
                 {details.length > 0 && <p className={`${eyebrow} mt-3`}>{details.join(" · ")}</p>}
                 <Link to={`/skivor/${record.id}`} className={`${primaryButton} mt-6 w-fit`}>
                     Till skivan{price && ` · från ${formatPrice(stockPrice(price))}`}

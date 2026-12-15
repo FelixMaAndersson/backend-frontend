@@ -6,6 +6,7 @@ import { RecordSleeve } from "./RecordCard"
 import { RecordStock } from "./RecordStock"
 import { ShopFeedback } from "./ShopFeedback"
 import { TrackList } from "./TrackList"
+import { UsedRecordBadge } from "./UsedRecordBadge"
 import { getShopRecord, getShopStock } from "./shopApi"
 import { catalogLabel, eyebrow, mediaLabel, shopHeading, shopWidth } from "./shopPresentation"
 import { useShopData } from "./useShopData"
@@ -36,7 +37,8 @@ function Product({ id }: { id: number }) {
     }
 
     const names = artistNames(record.artists)
-    const total = stock.data?.reduce((sum, row) => sum + Math.max(0, row.availableQuantity), 0)
+    const available = stock.data?.filter(row => row.availableQuantity > 0)
+    const total = available?.reduce((sum, row) => sum + row.availableQuantity, 0)
     const facts = [
         ["Artister", names],
         ["Utgiven", record.releaseYear],
@@ -62,7 +64,7 @@ function Product({ id }: { id: number }) {
                         <RecordSleeve record={record} />
                         <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                                <span className={tag}>{record.articleNumber}</span>
+                                <UsedRecordBadge conditions={available?.map(row => row.mediaCondition) ?? []} />
                                 {total !== undefined && (
                                     <span className={`${tag} ${total > 0 ? "bg-ink text-sand" : "border-orange! bg-sand text-orange"}`}>
                                         {total > 0 ? `I lager · ${total} exemplar` : "Slutsåld"}

@@ -1,13 +1,13 @@
 import { Link } from "react-router"
 import Container from "@/components/Container"
 import { useCart } from "@/context/cartContext"
+import { UsedRecordBadge } from "@/pages/shop/UsedRecordBadge"
 import {
   artistNames,
   conditionLabel,
   formatPrice,
   outlineHeading,
   primaryButton,
-  tag,
   textLink,
 } from "./shared"
 
@@ -49,7 +49,7 @@ export default function CartPage() {
               <div>
                 <h2 className="font-display text-xl font-bold uppercase">{artistNames(item.artists)}</h2>
                 <p>{item.albumTitle}</p>
-                <span className={`${tag} mt-2`}>{item.articleNumber}</span>
+                <UsedRecordBadge conditions={[item.mediaCondition]} className="mt-2" />
                 <div className="mt-4">
                   <button
                     type="button"

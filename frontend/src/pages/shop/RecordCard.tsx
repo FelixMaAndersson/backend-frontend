@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router"
-import { artistNames, formatPrice, tag } from "@/pages/cart/shared"
+import { artistNames, formatPrice } from "@/pages/cart/shared"
+import { UsedRecordBadge } from "./UsedRecordBadge"
 import type { ShopRecord } from "./shopApi"
 import { hasDiscount, stockPrice } from "./stockPrice"
 import { useRecordPrice } from "./useShopData"
@@ -63,7 +64,7 @@ export function RecordCard({ record, campaignId, offer }: {
             </p>
             <p className="break-words">{record.albumTitle}</p>
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className={tag}>{record.articleNumber}</span>
+                <UsedRecordBadge conditions={[price?.mediaCondition]} />
                 {price === null && <span className="text-sm text-orange">Slutsåld</span>}
                 {price && (
                     <span className="flex flex-wrap gap-x-2 text-sm">
