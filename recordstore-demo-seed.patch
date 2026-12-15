@@ -1,0 +1,666 @@
+diff --git a/services/productservice/DEMO-SEED.md b/services/productservice/DEMO-SEED.md
+new file mode 100644
+index 0000000..d46c376
+--- /dev/null
++++ b/services/productservice/DEMO-SEED.md
+@@ -0,0 +1,57 @@
++# Demokatalog för Recordstore
++
++Seeden använder de 100 unika Discogs-release-ID:n i `src/main/resources/demo-seed/discogs-ids.txt`. Profilsättningen `demo-seed` kör den vid start av Product Service. Den separata databasen `recordservice_demo` används för att hålla demodata åtskild från den vanliga produktdatabasen.
++
++## Kör med Docker Compose
++
++Kör från rotmappen. Starta produktdatabasen och skapa demoschemat. Ange utvecklingsdatabasens lösenord när MySQL frågar.
++
++```powershell
++docker compose up -d product-db
++docker compose exec product-db mysql -uroot -p
++```
++
++```sql
++CREATE DATABASE IF NOT EXISTS recordservice_demo CHARACTER SET utf8mb4;
++EXIT;
++```
++
++Använd projektets vanliga lokala konfiguration för `DISCOGS_TOKEN`, `JWT_SECRET` och databaslösenord. Lägg dem i tjänstens miljö. Starta sedan Product Service med demoöverlägget.
++
++```powershell
++docker compose -f docker-compose.yaml -f services/productservice/docker-compose.demo-seed.yaml up -d --build productservice-api
++docker compose logs -f productservice-api
++```
++
++Första importen tar minst två minuter med standardintervallet 1,2 sekunder per Discogs-anrop. Tillfälliga HTTP-fel och nätverksfel får upp till tre försök. Seeden respekterar `Retry-After` när Discogs svarar med den headern. Den loggar misslyckade release-ID:n och skapar kampanjer när katalogen är komplett.
++
++## Kör Product Service direkt på Windows
++
++Skapa schemat enligt stegen ovan. Stoppa den befintliga Product Service-instansen om den använder samma port. Konfigurera `DISCOGS_TOKEN`, `JWT_SECRET`, `SPRING_DATASOURCE_USERNAME` och `SPRING_DATASOURCE_PASSWORD` i miljön. Profilens standardadress för databasen är `jdbc:mysql://127.0.0.1:3308/recordservice_demo`.
++
++```powershell
++cd services/productservice
++.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=demo-seed"
++```
++
++## Kör igen eller återställ
++
++Starta om Product Service med samma profil för att återuppta en avbruten import. Produkt, albuminformation och lagerposter sparas tillsammans per release. Redan importerade produkter återanvänds och deras lager behålls. Befintliga kampanjer kontrolleras mot seedens produkturval. Efter en lyckad import kan kundfronten och adminpanelen använda Product Service på sin vanliga adress.
++
++För en helt ny demo, stoppa Product Service och kör följande i utvecklingsdatabasens MySQL-klient. Kommandona gäller enbart demoschemat och tar bort dess innehåll.
++
++```sql
++DROP DATABASE IF EXISTS recordservice_demo;
++CREATE DATABASE recordservice_demo CHARACTER SET utf8mb4;
++```
++
++Starta Product Service med samma demokommando igen. För att byta tillbaka till ordinarie produktdata, kör `docker compose up -d productservice-api` från rotmappen.
++
++## Hur katalogen sätts ihop
++
++- Med 100 utgåvor får 60 produkter enbart nya exemplar, 25 enbart begagnade och 15 både nya och begagnade. Nya lagerposter får 100 exemplar och begagnade lagerposter får ett exemplar.
++- Nypriserna är 139 kr för CD och 250 kr för vinyl. Kassetter med Discogs-egenskapen `Limited Edition` får 300 kr. Övriga kassetter får 180 kr som dokumenterat standardpris. Okända format får 139 kr.
++- Begagnatpris beräknas från nypriset. Grundrabatten är 5 %. Varje skicksteg för skivan lägger till fem procentenheter och varje skicksteg för omslaget två. Prisfunktionen avrundar till hela kronor och har 1 kr som lägsta pris.
++- Förpackningsuppgifter från Discogs används när de kan identifieras och passar produktens medietyp. Vid ofullständiga uppgifter används en giltig standardförpackning eller ett tomt fält. Seeden loggar standardval och saknade verifierade specialegenskaper.
++- Album delas mellan utgåvor med samma Discogs-master-ID. När Discogs saknar master-ID följer seeden Product Services vanliga importlogik. Album med tom information får en identifierbar demotext.
++- Mellandags REA och Lagerrensning får tio olika produkter vardera. Personalens favoriter får tio produkter med 0 % rabatt. Alla tre kampanjer gäller från 15 till 31 december 2026, inklusive båda dagarna. Product Service tillämpar den befintliga kampanjprislogiken.
+diff --git a/services/productservice/docker-compose.demo-seed.yaml b/services/productservice/docker-compose.demo-seed.yaml
+new file mode 100644
+index 0000000..158f9ff
+--- /dev/null
++++ b/services/productservice/docker-compose.demo-seed.yaml
+@@ -0,0 +1,6 @@
++services:
++  productservice-api:
++    environment:
++      SPRING_PROFILES_ACTIVE: demo-seed
++      SPRING_DATASOURCE_URL: jdbc:mysql://product-db:3306/recordservice_demo
++      SERVER_ADDRESS: 0.0.0.0
+diff --git a/services/productservice/src/main/java/se/yrgo/recordservice/seed/DemoSeedRunner.java b/services/productservice/src/main/java/se/yrgo/recordservice/seed/DemoSeedRunner.java
+new file mode 100644
+index 0000000..b9355d9
+--- /dev/null
++++ b/services/productservice/src/main/java/se/yrgo/recordservice/seed/DemoSeedRunner.java
+@@ -0,0 +1,293 @@
++package se.yrgo.recordservice.seed;
++
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.springframework.beans.factory.annotation.Value;
++import org.springframework.boot.ApplicationArguments;
++import org.springframework.boot.ApplicationRunner;
++import org.springframework.context.annotation.Profile;
++import org.springframework.core.io.ClassPathResource;
++import org.springframework.http.HttpHeaders;
++import org.springframework.stereotype.Component;
++import org.springframework.transaction.support.TransactionTemplate;
++import org.springframework.web.client.ResourceAccessException;
++import org.springframework.web.client.RestClientResponseException;
++import se.yrgo.recordservice.domain.campaigns.DiscountType;
++import se.yrgo.recordservice.domain.music.product.Media;
++import se.yrgo.recordservice.domain.music.stockitem.Condition;
++import se.yrgo.recordservice.dto.album.UpdateAlbumInfoRequest;
++import se.yrgo.recordservice.dto.campaign.CampaignProductRequest;
++import se.yrgo.recordservice.dto.campaign.CampaignResponse;
++import se.yrgo.recordservice.dto.campaign.CreateCampaignRequest;
++import se.yrgo.recordservice.dto.product.AddMusicStockRequest;
++import se.yrgo.recordservice.dto.product.CreateMusicProductRequest;
++import se.yrgo.recordservice.dto.product.MusicProductResponse;
++import se.yrgo.recordservice.dto.product.MusicStockResponse;
++import se.yrgo.recordservice.integration.discogs.DiscogsClient;
++import se.yrgo.recordservice.integration.discogs.dto.DiscogsReleaseDto;
++import se.yrgo.recordservice.service.AlbumService;
++import se.yrgo.recordservice.service.CampaignService;
++import se.yrgo.recordservice.service.MusicProductService;
++import se.yrgo.recordservice.service.StockService;
++
++import java.io.BufferedReader;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.nio.charset.StandardCharsets;
++import java.time.Duration;
++import java.time.Instant;
++import java.time.LocalDate;
++import java.time.ZonedDateTime;
++import java.time.format.DateTimeFormatter;
++import java.time.format.DateTimeParseException;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.EnumMap;
++import java.util.HashSet;
++import java.util.LinkedHashSet;
++import java.util.List;
++import java.util.Map;
++import java.util.Random;
++import java.util.Set;
++import java.util.function.Function;
++import java.util.stream.Collectors;
++import java.util.stream.IntStream;
++
++@Component
++@Profile("demo-seed")
++class DemoSeedRunner implements ApplicationRunner {
++
++    private static final Logger log = LoggerFactory.getLogger(DemoSeedRunner.class);
++    private static final LocalDate START = LocalDate.of(2026, 12, 15);
++    private static final LocalDate END = LocalDate.of(2026, 12, 31);
++    private static final String ALBUM_INFO =
++            "Albuminformation kommer snart. Denna text är tillfälligt skapad för Recordstore-demo.";
++    private static final int MAX_ATTEMPTS = 3;
++
++    private final String databaseUrl;
++    private final Duration discogsDelay;
++    private final DiscogsClient discogs;
++    private final MusicProductService products;
++    private final AlbumService albums;
++    private final StockService stock;
++    private final CampaignService campaigns;
++    private final TransactionTemplate transactions;
++
++    DemoSeedRunner(
++            @Value("${spring.datasource.url}") String databaseUrl,
++            @Value("${recordstore.demo-seed.discogs-delay:PT1.2S}") String discogsDelay,
++            DiscogsClient discogs,
++            MusicProductService products,
++            AlbumService albums,
++            StockService stock,
++            CampaignService campaigns,
++            TransactionTemplate transactions) {
++        this.databaseUrl = databaseUrl;
++        this.discogsDelay = Duration.parse(discogsDelay);
++        this.discogs = discogs;
++        this.products = products;
++        this.albums = albums;
++        this.stock = stock;
++        this.campaigns = campaigns;
++        this.transactions = transactions;
++    }
++
++    @Override
++    public void run(ApplicationArguments arguments) throws IOException, InterruptedException {
++        requireDemoDatabase();
++        List<Long> releaseIds = readReleaseIds();
++        Collections.shuffle(releaseIds, new Random(20261215L));
++
++        Map<Long, MusicProductResponse> existing = products.getAllMusicProducts().stream()
++                .collect(Collectors.toMap(MusicProductResponse::discogsReleaseId, Function.identity()));
++        List<MusicProductResponse> ready = new ArrayList<>();
++        List<Long> failed = new ArrayList<>();
++        int imported = 0;
++
++        for (int index = 0; index < releaseIds.size(); index++) {
++            Long releaseId = releaseIds.get(index);
++            MusicProductResponse product = existing.get(releaseId);
++            if (product != null) {
++                ready.add(product);
++                continue;
++            }
++
++            try {
++                DiscogsReleaseDto release = fetchRelease(releaseId);
++                if (release == null) {
++                    throw new IllegalStateException("Discogs returnerade en tom utgåva");
++                }
++
++                DemoStock.ProductDetails details = DemoStock.details(release);
++                List<AddMusicStockRequest> rows = DemoStock.rows(index, releaseIds.size(), details.price());
++                ready.add(transactions.execute(status -> importProduct(releaseId, release, details, rows)));
++                imported++;
++
++                if (details.fallbackPackaging() || details.property() == null) {
++                    log.info("Discogs {}: förpackning={} (standardval={}), verifierad egenskap={}",
++                            releaseId, details.packaging(), details.fallbackPackaging(), details.property());
++                }
++            } catch (RestClientResponseException failure) {
++                int statusCode = failure.getStatusCode().value();
++                if (statusCode == 401 || statusCode == 403) {
++                    throw new IllegalStateException("Discogs nekade åtkomst vid utgåva " + releaseId
++                            + ". Kontrollera DISCOGS_TOKEN. Slutförda importer finns kvar.");
++                }
++                failed.add(releaseId);
++                log.error("Discogs {} kunde inte importeras: HTTP {}", releaseId, statusCode);
++            } catch (RuntimeException failure) {
++                failed.add(releaseId);
++                log.error("Discogs {} kunde inte importeras: {}", releaseId, failure.getMessage());
++            }
++        }
++
++        log.info("Demo-seed: {} nya produkter, {} befintliga, {} misslyckade",
++                imported, ready.size() - imported, failed.size());
++        if (!failed.isEmpty()) {
++            throw new IllegalStateException("Importera kvarvarande ID genom att köra igen: " + failed
++                    + ". Kampanjerna skapas när hela katalogen finns.");
++        }
++
++        transactions.executeWithoutResult(status -> seedCampaigns(ready));
++        report(ready);
++    }
++
++    private void requireDemoDatabase() {
++        boolean localMysql = databaseUrl.matches(
++                "jdbc:mysql://(?:127\\.0\\.0\\.1|localhost|product-db)(?::[0-9]+)?/recordservice_demo(?:\\?.*)?");
++        boolean testDatabase = databaseUrl.matches(
++                "jdbc:h2:(?:mem:|file:[^;]*/)recordservice_demo(?:;.*)?");
++        if (!localMysql && !testDatabase) {
++            throw new IllegalStateException("Demo-seed kräver den separata lokala databasen recordservice_demo.");
++        }
++    }
++
++    private List<Long> readReleaseIds() throws IOException {
++        Set<Long> unique = new LinkedHashSet<>();
++        ClassPathResource file = new ClassPathResource("demo-seed/discogs-ids.txt");
++        try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
++            for (String line : reader.lines().map(String::strip).filter(value -> !value.isEmpty()).toList()) {
++                if (!line.matches("[1-9][0-9]*")) {
++                    throw new IllegalStateException("Ogiltigt release-ID i demo-seeden: " + line);
++                }
++                unique.add(Long.valueOf(line));
++            }
++        }
++        if (unique.size() < 20) {
++            throw new IllegalStateException("Demo-seeden behöver minst 20 olika utgåvor för kampanjerna.");
++        }
++        return new ArrayList<>(unique);
++    }
++
++    private DiscogsReleaseDto fetchRelease(Long releaseId) throws InterruptedException {
++        for (int attempt = 1; ; attempt++) {
++            Thread.sleep(discogsDelay);
++            try {
++                return discogs.getRelease(releaseId);
++            } catch (RestClientResponseException failure) {
++                int status = failure.getStatusCode().value();
++                if (attempt == MAX_ATTEMPTS || (status != 429 && status != 408 && !failure.getStatusCode().is5xxServerError())) {
++                    throw failure;
++                }
++                Duration fallback = Duration.ofSeconds(status == 429 ? 60 : 2L * attempt);
++                Duration delay = retryDelay(failure.getResponseHeaders(), fallback);
++                log.warn("Discogs {}: HTTP {}, nytt försök om {} sekunder", releaseId, status, delay.toSeconds());
++                Thread.sleep(delay);
++            } catch (ResourceAccessException failure) {
++                if (attempt == MAX_ATTEMPTS) throw failure;
++                log.warn("Nätverksfel för Discogs {}, gör ett nytt försök", releaseId);
++                Thread.sleep(Duration.ofSeconds(2L * attempt));
++            }
++        }
++    }
++
++    private static Duration retryDelay(HttpHeaders headers, Duration fallback) {
++        String retryAfter = headers == null ? null : headers.getFirst(HttpHeaders.RETRY_AFTER);
++        if (retryAfter == null) return fallback;
++        try {
++            return Duration.ofSeconds(Math.max(0, Long.parseLong(retryAfter.trim())));
++        } catch (NumberFormatException ignored) {
++            try {
++                Instant until = ZonedDateTime.parse(retryAfter, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
++                Duration delay = Duration.between(Instant.now(), until);
++                return delay.isNegative() ? Duration.ZERO : delay;
++            } catch (DateTimeParseException invalidDate) {
++                return fallback;
++            }
++        }
++    }
++
++    private MusicProductResponse importProduct(
++            Long releaseId, DiscogsReleaseDto release, DemoStock.ProductDetails details, List<AddMusicStockRequest> rows) {
++        CreateMusicProductRequest request =
++                new CreateMusicProductRequest(releaseId, null, details.packaging(), details.property(), null);
++        MusicProductResponse product = products.importDiscogsRelease(request, release);
++        if (product.albumInfo() == null || product.albumInfo().isBlank()) {
++            albums.updateAlbumInfo(product.albumId(), new UpdateAlbumInfoRequest(ALBUM_INFO));
++        }
++        rows.forEach(row -> stock.addMusicStock(product.id(), row));
++        return product;
++    }
++
++    private void seedCampaigns(List<MusicProductResponse> ready) {
++        List<Long> ids = ready.stream().map(MusicProductResponse::id).collect(Collectors.toCollection(ArrayList::new));
++        List<CampaignResponse> existing = campaigns.getAllCampaigns();
++
++        List<CampaignProductRequest> sale = IntStream.range(0, 10)
++                .mapToObj(index -> new CampaignProductRequest(ids.get(index), DiscountType.PERCENTAGE,
++                        index < 6 ? 10 : index < 9 ? 25 : 50))
++                .toList();
++        List<CampaignProductRequest> clearance = IntStream.range(0, 10)
++                .mapToObj(index -> new CampaignProductRequest(ids.get(index + 10), DiscountType.FIXED_AMOUNT, 10 + index * 20 / 9))
++                .toList();
++        Collections.shuffle(ids, new Random(20261231L));
++        List<CampaignProductRequest> favorites = ids.subList(0, 10).stream()
++                .map(id -> new CampaignProductRequest(id, DiscountType.PERCENTAGE, 0))
++                .toList();
++
++        ensureCampaign(existing, "Mellandags REA", sale);
++        ensureCampaign(existing, "Lagerrensning", clearance);
++        ensureCampaign(existing, "Personalens favoriter", favorites);
++    }
++
++    private void ensureCampaign(List<CampaignResponse> existing, String name, List<CampaignProductRequest> members) {
++        List<CampaignResponse> matches = existing.stream()
++                .filter(campaign -> name.equals(campaign.name()) && START.equals(campaign.startDate()) && END.equals(campaign.endDate()))
++                .toList();
++        if (matches.isEmpty()) {
++            campaigns.createCampaign(new CreateCampaignRequest(name, START, END, members));
++        } else {
++            Set<CampaignProductRequest> saved = matches.getFirst().products().stream()
++                    .map(p -> new CampaignProductRequest(p.productId(), p.discountType(), p.discountValue()))
++                    .collect(Collectors.toSet());
++            if (matches.size() != 1 || !saved.equals(new HashSet<>(members))) {
++                throw new IllegalStateException("Befintlig demokampanj har annat innehåll: " + name
++                        + ". Återskapa den separata demodatabasen för en ren seed.");
++            }
++        }
++        log.info("Demokampanj {} ({} till {}): {}", name, START, END, members);
++    }
++
++    private void report(List<MusicProductResponse> products) {
++        Set<Long> albumIds = new HashSet<>();
++        Map<Media, Integer> formats = new EnumMap<>(Media.class);
++        int stockRows = 0;
++        int newOnly = 0;
++        int usedOnly = 0;
++        int mixed = 0;
++        for (MusicProductResponse product : products) {
++            albumIds.add(product.albumId());
++            formats.merge(product.media(), 1, Integer::sum);
++            List<MusicStockResponse> rows = stock.getMusicStock(product.id());
++            stockRows += rows.size();
++            boolean fresh = rows.stream().anyMatch(row -> row.mediaCondition() == Condition.NEW);
++            boolean used = rows.stream().anyMatch(row -> row.mediaCondition() != Condition.NEW);
++            if (fresh && used) mixed++;
++            else if (fresh) newOnly++;
++            else if (used) usedOnly++;
++        }
++        log.info("Demolager: {} produkter, {} album, {} lagerposter, format={}",
++                products.size(), albumIds.size(), stockRows, formats);
++        log.info("Lagerfördelning: {} enbart nya, {} enbart begagnade, {} blandade", newOnly, usedOnly, mixed);
++    }
++}
+diff --git a/services/productservice/src/main/java/se/yrgo/recordservice/seed/DemoStock.java b/services/productservice/src/main/java/se/yrgo/recordservice/seed/DemoStock.java
+new file mode 100644
+index 0000000..0b56f40
+--- /dev/null
++++ b/services/productservice/src/main/java/se/yrgo/recordservice/seed/DemoStock.java
+@@ -0,0 +1,115 @@
++package se.yrgo.recordservice.seed;
++
++import se.yrgo.recordservice.domain.music.product.Media;
++import se.yrgo.recordservice.domain.music.product.Packaging;
++import se.yrgo.recordservice.domain.music.product.PackagingProperty;
++import se.yrgo.recordservice.domain.music.stockitem.Condition;
++import se.yrgo.recordservice.domain.stockitem.ItemType;
++import se.yrgo.recordservice.dto.product.AddMusicStockRequest;
++import se.yrgo.recordservice.integration.discogs.dto.DiscogsFormatDto;
++import se.yrgo.recordservice.integration.discogs.dto.DiscogsReleaseDto;
++import se.yrgo.recordservice.service.MusicProductService;
++
++import java.math.BigDecimal;
++import java.math.RoundingMode;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++import java.util.Objects;
++import java.util.Set;
++import java.util.stream.Collectors;
++
++final class DemoStock {
++
++    private static final List<Condition> USED_CONDITIONS = List.of(
++            Condition.MINT, Condition.NEAR_MINT, Condition.VERY_GOOD_PLUS, Condition.VERY_GOOD,
++            Condition.GOOD_PLUS, Condition.GOOD, Condition.FAIR, Condition.POOR
++    );
++
++    static ProductDetails details(DiscogsReleaseDto release) {
++        Media media = MusicProductService.resolveMedia(release);
++        Set<String> descriptions = descriptions(release, media);
++        Packaging identified = identifiedPackaging(descriptions);
++        if (identified != null && !identified.isValidFor(media)) {
++            identified = null;
++        }
++        Packaging packaging = identified != null ? identified : defaultPackaging(media);
++        PackagingProperty property = property(descriptions, media);
++        int price = switch (media) {
++            case VINYL -> 250;
++            case CASSETTE -> property == PackagingProperty.LIMITED_EDITION ? 300 : 180;
++            case CD, OTHER -> 139;
++        };
++        return new ProductDetails(packaging, property, BigDecimal.valueOf(price), identified == null);
++    }
++
++    static List<AddMusicStockRequest> rows(int index, int total, BigDecimal newPrice) {
++        int newOnly = Math.round(total * 0.60f);
++        int usedOnly = Math.round(total * 0.25f);
++        List<AddMusicStockRequest> rows = new ArrayList<>(2);
++        if (index < newOnly || index >= newOnly + usedOnly) {
++            rows.add(new AddMusicStockRequest(ItemType.NEW, 100, null, null, newPrice));
++        }
++        if (index >= newOnly) {
++            int usedIndex = index - newOnly;
++            int mediaRank = usedIndex % USED_CONDITIONS.size();
++            int sleeveRank = (usedIndex + usedIndex / USED_CONDITIONS.size()) % USED_CONDITIONS.size();
++            int percent = 95 - mediaRank * 5 - sleeveRank * 2;
++            BigDecimal usedPrice = newPrice.multiply(BigDecimal.valueOf(percent))
++                    .movePointLeft(2)
++                    .setScale(0, RoundingMode.HALF_UP)
++                    .max(BigDecimal.ONE);
++            rows.add(new AddMusicStockRequest(ItemType.SECOND_HAND, 1,
++                    USED_CONDITIONS.get(mediaRank), USED_CONDITIONS.get(sleeveRank), usedPrice));
++        }
++        return rows;
++    }
++
++    private static Set<String> descriptions(DiscogsReleaseDto release, Media media) {
++        if (release.formats() == null) {
++            return Set.of();
++        }
++        return release.formats().stream()
++                .filter(Objects::nonNull)
++                .filter(format -> normalize(format.name()).equals(normalize(media.name())))
++                .map(DiscogsFormatDto::descriptions)
++                .filter(Objects::nonNull)
++                .flatMap(List::stream)
++                .map(DemoStock::normalize)
++                .collect(Collectors.toSet());
++    }
++
++    private static Packaging identifiedPackaging(Set<String> descriptions) {
++        if (descriptions.contains("trifold")) return Packaging.TRIFOLD;
++        if (descriptions.contains("gatefold")) return Packaging.GATEFOLD;
++        if (descriptions.contains("digipak")) return Packaging.DIGIPAK;
++        if (descriptions.contains("digisleeve")) return Packaging.DIGISLEEVE;
++        if (descriptions.contains("jewel case")) return Packaging.JEWEL_CASE;
++        return null;
++    }
++
++    private static Packaging defaultPackaging(Media media) {
++        return switch (media) {
++            case VINYL -> Packaging.STANDARD_SLEEVE;
++            case CD -> Packaging.JEWEL_CASE;
++            case CASSETTE -> Packaging.CASSETTE_CASE;
++            case OTHER -> null;
++        };
++    }
++
++    private static PackagingProperty property(Set<String> descriptions, Media media) {
++        if (descriptions.contains("picture disc") && PackagingProperty.PICTURE_DISC.isValidFor(media)) {
++            return PackagingProperty.PICTURE_DISC;
++        }
++        if (descriptions.contains("limited edition") && PackagingProperty.LIMITED_EDITION.isValidFor(media)) {
++            return PackagingProperty.LIMITED_EDITION;
++        }
++        return null;
++    }
++
++    private static String normalize(String value) {
++        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
++    }
++
++    record ProductDetails(Packaging packaging, PackagingProperty property, BigDecimal price, boolean fallbackPackaging) {}
++}
+diff --git a/services/productservice/src/main/java/se/yrgo/recordservice/service/MusicProductService.java b/services/productservice/src/main/java/se/yrgo/recordservice/service/MusicProductService.java
+index af713cf..e87689f 100644
+--- a/services/productservice/src/main/java/se/yrgo/recordservice/service/MusicProductService.java
++++ b/services/productservice/src/main/java/se/yrgo/recordservice/service/MusicProductService.java
+@@ -50,18 +50,29 @@ public class MusicProductService {
+ 
+     @Transactional
+     public MusicProductResponse createMusicProduct(CreateMusicProductRequest request) {
++        requireNewRelease(request.discogsReleaseId());
++        return createFromRelease(request, discogsClient.getRelease(request.discogsReleaseId()));
++    }
+ 
++    @Transactional
++    public MusicProductResponse importDiscogsRelease(CreateMusicProductRequest request, DiscogsReleaseDto release) {
++        if (release == null || !Objects.equals(request.discogsReleaseId(), release.id())) {
++            throw new IllegalArgumentException("Discogs release does not match the request");
++        }
++        requireNewRelease(request.discogsReleaseId());
++        return createFromRelease(request, release);
++    }
+ 
+-
+-        if (musicProductRepository.existsByDiscogsReleaseId(request.discogsReleaseId())) {
++    private void requireNewRelease(Long releaseId) {
++        if (musicProductRepository.existsByDiscogsReleaseId(releaseId)) {
+             throw new ResponseStatusException(
+                     HttpStatus.CONFLICT,
+                     "This release already exists"
+             );
+         }
++    }
+ 
+-        DiscogsReleaseDto releaseDto = discogsClient.getRelease(request.discogsReleaseId());
+-
++    private MusicProductResponse createFromRelease(CreateMusicProductRequest request, DiscogsReleaseDto releaseDto) {
+         Album album;
+ 
+         if (request.albumId() == null) {
+@@ -252,7 +263,7 @@ public class MusicProductService {
+         );
+     }
+ 
+-    private Media resolveMedia(DiscogsReleaseDto releaseDto) {
++    public static Media resolveMedia(DiscogsReleaseDto releaseDto) {
+ 
+         if (releaseDto.formats() == null || releaseDto.formats().isEmpty()) {
+             return Media.OTHER;
+@@ -260,7 +271,7 @@ public class MusicProductService {
+ 
+         for (DiscogsFormatDto format : releaseDto.formats()) {
+ 
+-            if (format.name() == null) {
++            if (format == null || format.name() == null) {
+                 continue;
+             }
+ 
+diff --git a/services/productservice/src/main/resources/application-demo-seed.properties b/services/productservice/src/main/resources/application-demo-seed.properties
+new file mode 100644
+index 0000000..82838a7
+--- /dev/null
++++ b/services/productservice/src/main/resources/application-demo-seed.properties
+@@ -0,0 +1,3 @@
++spring.datasource.url=jdbc:mysql://127.0.0.1:3308/recordservice_demo
++spring.jpa.show-sql=false
++server.address=127.0.0.1
+diff --git a/services/productservice/src/main/resources/demo-seed/discogs-ids.txt b/services/productservice/src/main/resources/demo-seed/discogs-ids.txt
+new file mode 100644
+index 0000000..5363618
+--- /dev/null
++++ b/services/productservice/src/main/resources/demo-seed/discogs-ids.txt
+@@ -0,0 +1,100 @@
++39137688
++5740593
++374370
++32603511
++4572010
++31505462
++4425969
++592780
++6086665
++18421873
++125776
++33976974
++29588590
++1125103
++3588880
++37133886
++9300622
++7407271
++25482817
++7371050
++12903133
++6682107
++428467
++6656220
++5971953
++879191
++5160371
++33999441
++28006518
++37170543
++28847713
++7939715
++804322
++1068780
++20955793
++1160971
++18559345
++5604117
++23752487
++7878101
++10208926
++11227567
++16211209
++28850506
++14522113
++33659028
++32857578
++25341883
++6611204
++4181903
++1359669
++1551256
++2617723
++10890277
++381616
++3136838
++1645953
++1905579
++15671278
++5997274
++5996863
++514465
++9155274
++9160180
++13999754
++13999737
++13999707
++20130100
++31477922
++13577694
++8908456
++15500043
++11138947
++9674171
++9674189
++28810354
++3667562
++16163185
++5806992
++4509128
++7910012
++5544087
++32974632
++34761554
++38294643
++35765224
++900699
++773021
++372272
++36429673
++5249296
++370466
++579098
++403050
++13481136
++3525518
++14720125
++12639779
++14756036
++7608757
