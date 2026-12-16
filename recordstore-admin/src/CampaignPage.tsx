@@ -23,7 +23,18 @@ function campaignError(failure: unknown, addingProducts: boolean) {
     if (failure.status === 403) return 'Du behöver administratörsbehörighet för att spara kampanjer.'
     if (addingProducts) {
       if (failure.status === 400 || failure.status === 422) return 'Tillägget avvisades. Kontrollera skivorna och rabattvärdena.'
-      if (failure.status === 404) return 'Kampanjen eller någon av de valda skivorna finns inte längre.'
+      if (failure.status === 404) {
+        if (/campaign not found/i.test(failure.message)) return 'Product Service hittar inte den valda kampanjen. Ladda om sidan och välj kampanj igen.'
+        const missingProduct = failure.message.match(/product not found(?::\s*(\d+))?/i)
+        if (missingProduct) {
+          return missingProduct[1]
+            ? `Product Service hittar inte skivan med produkt-ID ${missingProduct[1]}. Sök upp skivan igen.`
+            : 'Product Service hittar inte en av skivorna i tillägget. Sök upp skivorna igen.'
+        }
+      }
+      if (failure.status === 404 || failure.status === 405) {
+        return `Product Service kunde inte ta emot kampanjtillägget (HTTP ${failure.status}). Kontrollera att den körda versionen stöder PUT /api/campaigns/{id}/products.`
+      }
       if (failure.status === 409) {
         return 'Kampanjen är inte längre aktiv eller så ingår en av skivorna redan. Ladda om sidan för att hämta aktuella kampanjuppgifter.'
       }
