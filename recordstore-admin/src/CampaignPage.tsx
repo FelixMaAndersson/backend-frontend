@@ -64,6 +64,7 @@ export function CampaignPage({ token, onLogin, onExpire }: {
   const selectedIds = new Set(products.map(row => row.product.id))
   const existingProductIds = new Set(existingCampaign?.products.map(product => product.productId))
   const productsToSave = products.filter(row => !existingProductIds.has(row.product.id))
+  const alreadyIncludedCount = products.length - productsToSave.length
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -208,9 +209,15 @@ export function CampaignPage({ token, onLogin, onExpire }: {
               ))}
             </ul>}
           </fieldset>
-          <div className="form-actions"><button className="primary" disabled={saving || (Boolean(existingCampaign) && productsToSave.length === 0)}>
-            {saving ? 'Sparar…' : existingCampaign ? 'Lägg till i kampanj' : 'Spara kampanj'} <ArrowRight size={17} />
-          </button></div>
+          <div className="form-actions">
+            {alreadyIncludedCount > 0 && <p className="campaign-duplicate-note" id="campaign-duplicate-note" role="status">
+              {alreadyIncludedCount === 1 ? 'Skivan finns redan i kampanjen.' : `${alreadyIncludedCount} valda skivor finns redan i kampanjen.`}
+            </p>}
+            <button className="primary" disabled={saving || (Boolean(existingCampaign) && productsToSave.length === 0)}
+              aria-describedby={alreadyIncludedCount > 0 ? 'campaign-duplicate-note' : undefined}>
+              {saving ? 'Sparar…' : existingCampaign ? 'Lägg till i kampanj' : 'Spara kampanj'} <ArrowRight size={17} />
+            </button>
+          </div>
           {error && <p role="alert" className="error">{error}</p>}
           {saved && <p role="status" className="campaign-saved">
             {saved.addedCount
