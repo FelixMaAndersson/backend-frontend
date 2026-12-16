@@ -2,12 +2,12 @@ import { useRef, useState, type FormEvent } from 'react'
 import { ArrowDownToLine, ArrowRight, LockKeyhole } from 'lucide-react'
 import {
   ApiError, createProduct, describeError, findProductByRelease, getRelease, registerMusicStock, searchReleases, updateAlbumInfo,
-  type Product, type ProductInput, type Release, type ReleaseQuery, type ReleaseSearch, type StockInput,
+  type Product, type ProductInput, type Release, type ReleaseQuery, type ReleaseSearch,
 } from './api'
 import { discogsId } from './ids'
 import { ReleasePreview, ReleaseResults } from './DiscogsReleaseDetails'
 import { ProductDetails } from './ProductDetails'
-import { StockRegistrationFields } from './StockRegistrationFields'
+import { readStockInput, StockRegistrationFields } from './StockRegistrationFields'
 import { getPackagingChoices } from './stockOptions'
 
 const stepNames = ['Hitta utgåva', 'Välj utgåva', 'Lägg till i lager']
@@ -122,7 +122,6 @@ export function StockRegistrationWizard({ token, onLogin, onExpire, onStock }: {
 
     const albumInfo = value('albumInfo')
     const changedAlbumInfo = albumInfoDraft !== null && albumInfo !== (product?.albumInfo ?? '').trim()
-    const itemType = value('itemType') === 'NEW' ? 'NEW' : 'SECOND_HAND'
     const productInput: ProductInput = {
       discogsReleaseId: release.id,
       albumId: value('albumId') ? Number(value('albumId')) : null,
@@ -130,13 +129,7 @@ export function StockRegistrationWizard({ token, onLogin, onExpire, onStock }: {
       packagingProperty: packagingProperty || null,
       pressing: value('pressing') || null,
     }
-    const stock: StockInput = {
-      itemType,
-      quantity: Number(value('quantity')),
-      price: Number(value('price')),
-      mediaCondition: itemType === 'NEW' ? null : value('mediaCondition'),
-      sleeveCondition: itemType === 'NEW' ? null : value('sleeveCondition'),
-    }
+    const stock = readStockInput(form)
 
     let writing: 'product' | 'album' | 'stock' = 'product'
     await run(async jwt => {

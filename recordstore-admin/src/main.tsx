@@ -231,25 +231,27 @@ function Workspace({ route, token, onLogin, onExpire, removalConfirmation }: {
     stockResult.current?.scrollIntoView({ block: 'start' })
   }
 
+  function showStockLookup(id: number) {
+    setSearchMode('id')
+    setQuery('')
+    setProductId(String(id))
+    currentProduct.current = null
+    setProduct(null)
+    setStock(null)
+    setLookupError('')
+    window.location.hash = 'produkt-lager'
+  }
+
   return (
     <>
       <div className="workspace registration-layout" hidden={pathname === '/registrera/manuellt' || pathname === '/produkt-lager' || pathname.startsWith('/kampanjer')}>
-        <StockRegistrationWizard token={token} onLogin={onLogin} onExpire={onExpire} onStock={(id) => {
-          setSearchMode('id')
-          setQuery('')
-          setProductId(String(id))
-          currentProduct.current = null
-          setProduct(null)
-          setStock(null)
-          setLookupError('')
-          window.location.hash = 'produkt-lager'
-        }} />
+        <StockRegistrationWizard token={token} onLogin={onLogin} onExpire={onExpire} onStock={showStockLookup} />
         <aside className="help-panel">
           <h2>Välj rätt version</h2>
           <p className="muted">Kontrollera format, utgivningsår och utgåvans Discogs-ID innan du registrerar exemplaren. Om utgåvan redan finns används butikens befintliga produkt.</p>
         </aside>
       </div>
-      {pathname === '/registrera/manuellt' && <ManualReleaseRegistration />}
+      {pathname === '/registrera/manuellt' && <ManualReleaseRegistration token={token} onLogin={onLogin} onExpire={onExpire} onStock={showStockLookup} />}
       {pathname === '/kampanjer' && <CampaignOverview />}
       {pathname === '/kampanjer/redigera' && <CampaignListPage {...campaignProps} />}
       {pathname.startsWith('/kampanjer/redigera/') && (campaignId
