@@ -16,9 +16,8 @@ function lines(text: string) {
   return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
 }
 
-export function ManualReleaseRegistration({ token, onLogin, onExpire, onStock }: {
-  token?: string
-  onLogin: () => void
+export function ManualReleaseRegistration({ token, onExpire, onStock }: {
+  token: string
   onExpire: () => void
   onStock: (productId: number) => void
 }) {
@@ -36,7 +35,6 @@ export function ManualReleaseRegistration({ token, onLogin, onExpire, onStock }:
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!token) return onLogin()
     if (inFlight.current || uncertain || completedQuantity !== null) return
 
     const fields = new FormData(event.currentTarget)

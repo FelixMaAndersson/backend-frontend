@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { ArrowRight, LockKeyhole, Search, Tag } from 'lucide-react'
+import { ArrowRight, Search, Tag } from 'lucide-react'
 import { addCampaignProducts, ApiError, createCampaign, getActiveCampaigns, type CampaignInput, type DefaultDiscountType, type DiscountType, type Product } from './api'
 import { CatalogSearchResults } from './CatalogSearchResults'
 import { ExistingCampaignSelect } from './ExistingCampaignSelect'
@@ -60,9 +60,8 @@ function campaignError(failure: unknown, addingProducts: boolean) {
   return 'Det gick inte att bekräfta att kampanjen sparades. Kontrollera om den skapades innan du försöker igen.'
 }
 
-export function CampaignPage({ token, onLogin, onExpire, initialCampaignId, visible }: {
-  token?: string
-  onLogin: () => void
+export function CampaignPage({ token, onExpire, initialCampaignId, visible }: {
+  token: string
   onExpire: () => void
   initialCampaignId: number | null
   visible: boolean
@@ -93,7 +92,6 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId, visi
   const alreadyIncludedCount = alreadyIncluded.length
 
   function search() {
-    if (!token) return onLogin()
     setQuery(searchText.trim())
   }
 
@@ -123,7 +121,6 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId, visi
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!token) return onLogin()
     if (inFlight.current || (addingToExisting && !existingCampaign)) return
 
     const form = event.currentTarget
@@ -189,12 +186,12 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId, visi
         <h2 id="campaign-details-heading">Kampanjuppgifter</h2>
         <form onSubmit={submit}>
           <fieldset disabled={saving} className="campaign-fields">
-            {token && <ExistingCampaignSelect campaigns={campaigns} failed={Boolean(campaignListError)} campaignId={campaignId} onRetry={retry} onChange={id => {
+            <ExistingCampaignSelect campaigns={campaigns} failed={Boolean(campaignListError)} campaignId={campaignId} onRetry={retry} onChange={id => {
               setCampaignId(id)
               setBatchDiscount(null)
               setSaved(null)
               setError('')
-            }} />}
+            }} />
             <fieldset className="campaign-fields" hidden={addingToExisting} disabled={addingToExisting}>
               <label>Kampanjnamn<input name="name" required /></label>
             </fieldset>
@@ -241,8 +238,7 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId, visi
                   }} placeholder="Artist, skivnamn eller produkt-ID" />
                 <button type="button" className="primary" onClick={search}>Sök i katalogen <Search size={17} /></button>
               </div>
-              {!token && <p className="access"><LockKeyhole size={14} /> Administratörsinloggning krävs.</p>}
-              {token && query && <CatalogSearchResults embedded token={token} query={query} onExpire={onExpire} lookingUp={saving} selectedIds={selectedIds} onSelect={addProduct} onClear={() => {
+              {query && <CatalogSearchResults embedded token={token} query={query} onExpire={onExpire} lookingUp={saving} selectedIds={selectedIds} onSelect={addProduct} onClear={() => {
                 setQuery('')
                 setSearchText('')
               }} />}

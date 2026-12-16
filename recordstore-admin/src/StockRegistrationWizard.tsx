@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { ArrowDownToLine, ArrowRight, LockKeyhole } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight } from 'lucide-react'
 import {
   ApiError, createProduct, describeError, findProductByRelease, getRelease, registerMusicStock, searchReleases, updateAlbumInfo,
   type Product, type ProductInput, type Release, type ReleaseQuery, type ReleaseSearch,
@@ -12,9 +12,8 @@ import { getPackagingChoices } from './stockOptions'
 
 const stepNames = ['Hitta utgåva', 'Välj utgåva', 'Lägg till i lager']
 
-export function StockRegistrationWizard({ token, onLogin, onExpire, onStock }: {
-  token?: string
-  onLogin: () => void
+export function StockRegistrationWizard({ token, onExpire, onStock }: {
+  token: string
   onExpire: () => void
   onStock: (productId: number) => void
 }) {
@@ -35,7 +34,6 @@ export function StockRegistrationWizard({ token, onLogin, onExpire, onStock }: {
   const packagingChoices = getPackagingChoices(release?.formats)
 
   async function run(action: (jwt: string) => Promise<void>, fallback: (error: unknown) => string) {
-    if (!token) return onLogin()
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true)
@@ -287,7 +285,6 @@ export function StockRegistrationWizard({ token, onLogin, onExpire, onStock }: {
             </div>
           </form>}
           {error && <p role="alert" className="error">{error}</p>}
-          {!token && <p className="access"><LockKeyhole size={14} /> Administratörsinloggning krävs.</p>}
         </>
       )}
     </section>
