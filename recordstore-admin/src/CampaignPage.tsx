@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, LockKeyhole, Search, Tag } from 'lucide-react'
-import { addCampaignProducts, ApiError, createCampaign, getActiveCampaigns, type CampaignInput, type DiscountType, type Product } from './api'
+import { addCampaignProducts, ApiError, createCampaign, getActiveCampaigns, type CampaignInput, type DefaultDiscountType, type DiscountType, type Product } from './api'
 import { CatalogSearchResults } from './CatalogSearchResults'
 import { ExistingCampaignSelect } from './ExistingCampaignSelect'
 import { useCampaignData } from './useCampaignData'
@@ -12,12 +12,14 @@ interface DiscountDraft {
   value: string
 }
 
+type BatchDiscountDraft = { discountType: DefaultDiscountType | 'none'; value: string }
+
 interface CampaignProduct {
   product: Product
   discount?: DiscountDraft
 }
 
-const noDiscount: DiscountDraft = { discountType: 'none', value: '' }
+const noDiscount: BatchDiscountDraft = { discountType: 'none', value: '' }
 
 type SavedCampaign =
   | { id: number; name: string }
@@ -58,45 +60,55 @@ function campaignError(failure: unknown, addingProducts: boolean) {
   return 'Det gick inte att bekräfta att kampanjen sparades. Kontrollera om den skapades innan du försöker igen.'
 }
 
-export function CampaignPage({ token, onLogin, onExpire, initialCampaignId }: {
+export function CampaignPage({ token, onLogin, onExpire, initialCampaignId, visible }: {
   token?: string
   onLogin: () => void
   onExpire: () => void
   initialCampaignId: number | null
+  visible: boolean
 }) {
   const [searchText, setSearchText] = useState('')
   const [query, setQuery] = useState('')
   const [startDate, setStartDate] = useState('')
   const [products, setProducts] = useState<CampaignProduct[]>([])
+  const [batchDiscount, setBatchDiscount] = useState<BatchDiscountDraft | null>(null)
   const [campaignId, setCampaignId] = useState(initialCampaignId)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<SavedCampaign | null>(null)
   const [error, setError] = useState('')
   const inFlight = useRef(false)
-  const campaignListToken = products.length > 0 || campaignId !== null ? token : undefined
+  const campaignListToken = visible ? token : undefined
   const { data: activeCampaigns, setData: setActiveCampaigns, error: campaignListError, retry } = useCampaignData(getActiveCampaigns, campaignListToken, onExpire)
   const campaigns = activeCampaigns?.slice().sort((a, b) => a.name.localeCompare(b.name, 'sv')) ?? null
   const existingCampaign = campaigns?.find(campaign => campaign.id === campaignId)
   const addingToExisting = campaignId !== null
-  const defaultDiscount: DiscountDraft = existingCampaign?.defaultDiscountType && existingCampaign.defaultDiscountValue != null
+  const savedDefault: BatchDiscountDraft = existingCampaign?.defaultDiscountType && existingCampaign.defaultDiscountValue != null
     ? { discountType: existingCampaign.defaultDiscountType, value: String(existingCampaign.defaultDiscountValue) }
     : noDiscount
+  const nextDiscount = batchDiscount ?? savedDefault
   const selectedIds = new Set(products.map(row => row.product.id))
   const existingProducts = new Map(existingCampaign?.products.map(product => [product.productId, product]))
   const productsToSave = products.filter(row => !existingProducts.has(row.product.id))
   const alreadyIncluded = products.filter(row => existingProducts.has(row.product.id))
   const alreadyIncludedCount = alreadyIncluded.length
 
-  function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  function search() {
     if (!token) return onLogin()
     setQuery(searchText.trim())
   }
 
   function addProduct(product: Product) {
+    if (nextDiscount.discountType !== 'none') {
+      const value = Number(nextDiscount.value)
+      const max = nextDiscount.discountType === 'PERCENTAGE' ? 100 : 2147483647
+      if (!nextDiscount.value || !Number.isInteger(value) || value < 0 || value > max) {
+        setError('Ange ett giltigt värde för standardrabatten innan du lägger till skivan.')
+        return
+      }
+    }
     setProducts(rows => rows.some(row => row.product.id === product.id)
       ? rows
-      : [...rows, { product }])
+      : [...rows, { product, discount: batchDiscount ?? (existingCampaign ? savedDefault : undefined) }])
     setError('')
   }
 
@@ -133,7 +145,7 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId }: {
     setSaving(true)
     try {
       const campaignProducts: CampaignInput['products'] = productsToSave.map(({ product, discount }) => {
-        const { discountType, value } = discount ?? defaultDiscount
+        const { discountType, value } = discount ?? savedDefault
         return {
           productId: product.id,
           discountType: discountType === 'none' ? 'PERCENTAGE' : discountType,
@@ -158,6 +170,7 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId }: {
         retry()
       }
       setProducts([])
+      setBatchDiscount(null)
       setSearchText('')
       setQuery('')
     } catch (failure) {
@@ -171,36 +184,43 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId }: {
 
   return (
     <div className="campaign-layout">
-      <section className="form-panel" aria-labelledby="campaign-heading">
+      <section className="form-panel" aria-labelledby="campaign-details-heading">
         <span className="section-icon"><Tag size={22} /></span>
-        <h2 id="campaign-heading">Kampanjer</h2>
-        <form onSubmit={search}>
-          <label htmlFor="campaign-search">Hitta skivor till kampanjen</label>
-          <div className="campaign-search">
-            <input id="campaign-search" type="search" value={searchText} onChange={event => setSearchText(event.target.value)} placeholder="Artist, skivnamn eller produkt-ID" required disabled={saving} />
-            <button type="submit" className="primary" disabled={saving}>Sök i katalogen <Search size={17} /></button>
-          </div>
-        </form>
-        {!token && <p className="access"><LockKeyhole size={14} /> Administratörsinloggning krävs.</p>}
-      </section>
-
-      {token && query && <CatalogSearchResults token={token} query={query} onExpire={onExpire} lookingUp={saving} selectedIds={selectedIds} onSelect={addProduct} onClear={() => {
-        setQuery('')
-        setSearchText('')
-      }} />}
-
-      <section className="form-panel results" aria-labelledby="campaign-details-heading">
         <h2 id="campaign-details-heading">Kampanjuppgifter</h2>
         <form onSubmit={submit}>
           <fieldset disabled={saving} className="campaign-fields">
-            {token && (products.length > 0 || campaignId !== null) && <ExistingCampaignSelect campaigns={campaigns} failed={Boolean(campaignListError)} campaignId={campaignId} onRetry={retry} onChange={id => {
+            {token && <ExistingCampaignSelect campaigns={campaigns} failed={Boolean(campaignListError)} campaignId={campaignId} onRetry={retry} onChange={id => {
               setCampaignId(id)
+              setBatchDiscount(null)
               setSaved(null)
               setError('')
             }} />}
             <fieldset className="campaign-fields" hidden={addingToExisting} disabled={addingToExisting}>
+              <label>Kampanjnamn<input name="name" required /></label>
+            </fieldset>
+            <fieldset className="campaign-fields campaign-default-discount">
+              <legend>Standardrabatt</legend>
+              <div className="campaign-discount">
+                <label>Rabattform<select value={nextDiscount.discountType} onChange={event => {
+                  const discountType = event.target.value as DefaultDiscountType | 'none'
+                  setBatchDiscount({ discountType, value: discountType === 'none' ? '' : nextDiscount.value })
+                  setError('')
+                }}>
+                  <option value="none">Ingen rabatt</option>
+                  <option value="PERCENTAGE">Procent</option>
+                  <option value="FIXED_AMOUNT">Kronor rabatt</option>
+                </select></label>
+                {nextDiscount.discountType !== 'none' && <label>Standardvärde {nextDiscount.discountType === 'PERCENTAGE' ? '(%)' : '(kr)'}
+                  <input type="number" min="0" max={nextDiscount.discountType === 'PERCENTAGE' ? 100 : 2147483647} step="1" value={nextDiscount.value}
+                    onChange={event => {
+                      if (nextDiscount.discountType !== 'none') setBatchDiscount({ discountType: nextDiscount.discountType, value: event.target.value })
+                    }} />
+                </label>}
+              </div>
+              <p className="muted">Förvalet används för skivorna du väljer härnäst.</p>
+            </fieldset>
+            <fieldset className="campaign-fields campaign-default-discount" hidden={addingToExisting} disabled={addingToExisting}>
               <div className="campaign-dates">
-                <label>Kampanjnamn<input name="name" required /></label>
                 <label>Startdatum<input name="startDate" type="date" value={startDate} onChange={event => setStartDate(event.target.value)} max="9999-12-31" required /></label>
                 <div>
                   <label htmlFor="campaign-end-date">Slutdatum</label>
@@ -209,6 +229,24 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId }: {
                 </div>
               </div>
             </fieldset>
+            <div className="campaign-catalog">
+              <label htmlFor="campaign-search">Hitta skivor till kampanjen</label>
+              <div className="campaign-search">
+                <input id="campaign-search" type="search" value={searchText} onChange={event => setSearchText(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      search()
+                    }
+                  }} placeholder="Artist, skivnamn eller produkt-ID" />
+                <button type="button" className="primary" onClick={search}>Sök i katalogen <Search size={17} /></button>
+              </div>
+              {!token && <p className="access"><LockKeyhole size={14} /> Administratörsinloggning krävs.</p>}
+              {token && query && <CatalogSearchResults embedded token={token} query={query} onExpire={onExpire} lookingUp={saving} selectedIds={selectedIds} onSelect={addProduct} onClear={() => {
+                setQuery('')
+                setSearchText('')
+              }} />}
+            </div>
             <h3>Valda skivor</h3>
             {products.length === 0 && <p className="muted">Sök i katalogen för att lägga till skivor.</p>}
             {products.length > 0 && <ul className="campaign-products">
@@ -216,7 +254,7 @@ export function CampaignPage({ token, onLogin, onExpire, initialCampaignId }: {
                 const existing = existingProducts.get(product.id)
                 const { discountType, value } = existing
                   ? { discountType: existing.discountType, value: String(existing.discountValue) }
-                  : discount ?? defaultDiscount
+                  : discount ?? savedDefault
                 return (
                   <li key={product.id}>
                     <fieldset className="campaign-fields">
