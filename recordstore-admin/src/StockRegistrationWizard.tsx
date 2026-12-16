@@ -189,6 +189,7 @@ export function StockRegistrationWizard({ token, onLogin, onExpire, onStock }: {
 
   return (
     <section className="form-panel" aria-labelledby="registration-heading">
+      <a className="session-button campaign-back" href="/registrera">Tillbaka till registreringen</a>
       <span className="section-icon"><ArrowDownToLine size={22} /></span>
       <h2 id="registration-heading">Registrera skivor</h2>
       {completed ? (
@@ -241,9 +242,8 @@ export function StockRegistrationWizard({ token, onLogin, onExpire, onStock }: {
                 </label>
               </fieldset>
             )}
-            <div className="form-actions wizard-actions">
+            <div className="form-actions">
               <button className="primary" disabled={busy}>{busy ? 'Hämtar…' : mode === 'id' ? 'Hämta utgåva' : 'Sök utgåvor'} <ArrowRight size={17} /></button>
-              <a className="session-button" href="/registrera/manuellt">Registrera manuellt</a>
             </div>
           </form>}
           {step === 1 && <form onSubmit={choose}>

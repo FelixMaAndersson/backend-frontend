@@ -101,7 +101,7 @@ export function ManualReleaseRegistration({ token, onLogin, onExpire, onStock }:
 
   return (
     <section className="form-panel registration-layout" aria-labelledby="manual-release-title">
-      <a className="session-button campaign-back" href="/#registrera">Tillbaka till registreringen</a>
+      <a className="session-button campaign-back" href="/registrera">Tillbaka till registreringen</a>
       <span className="section-icon"><ArrowDownToLine size={22} /></span>
       <h2 id="manual-release-title">Registrera utgåva manuellt</h2>
       {completedQuantity !== null && product ? <div className="results">
@@ -109,7 +109,7 @@ export function ManualReleaseRegistration({ token, onLogin, onExpire, onStock }:
         <ProductDetails product={product} created />
         <div className="form-actions wizard-actions">
           <button type="button" className="primary" onClick={() => onStock(product.id)}>Slå upp lagersaldo</button>
-          <a className="session-button" href="/#registrera">Registrera fler skivor</a>
+          <a className="session-button" href="/registrera">Registrera fler skivor</a>
         </div>
       </div> : <form onSubmit={submit}>
         <fieldset disabled={busy || Boolean(product) || Boolean(uncertain)}>

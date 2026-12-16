@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownToLine, ArrowUpRight, Disc3, LockKeyhole, LogIn, LogOut, PackageSearch, Search } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, ArrowUpRight, Disc3, LockKeyhole, LogIn, LogOut, PackageSearch, Search } from 'lucide-react'
 import { ApiError, describeError, getProduct, getStock, registerMusicStock, updateAlbumInfo, type Product, type Stock, type StockInput } from './api'
 import { positiveId } from './ids'
 import { CatalogSearchResults } from './CatalogSearchResults'
@@ -19,9 +19,9 @@ type Route = { pathname: string; campaignId: number | null }
 
 function getRoute(): Route {
   const { hash, pathname, search } = window.location
-  if (hash === '#registrera') return { pathname: '/', campaignId: null }
+  if (hash === '#registrera') return { pathname: '/registrera', campaignId: null }
   if (hash === '#produkt-lager') return { pathname: '/produkt-lager', campaignId: null }
-  const path = hash === '#kampanjer' ? '/kampanjer' : pathname.replace(/\/$/, '') || '/'
+  const path = hash === '#kampanjer' ? '/kampanjer' : pathname.replace(/\/$/, '') || '/registrera'
   if (path === '/kampanjer/skivor') {
     return { pathname: path, campaignId: positiveId(new URLSearchParams(search).get('campaignId') ?? '') }
   }
@@ -47,14 +47,19 @@ function App() {
     }
   }, [])
 
+  function navigateTo(href: string) {
+    const url = new URL(href, window.location.href)
+    if (url.href !== window.location.href) window.history.pushState(null, '', url.href)
+    setRoute(getRoute())
+    window.scrollTo(0, 0)
+  }
+
   function navigate(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const link = event.target instanceof Element ? event.target.closest('a') : null
     if (!link || link.origin !== window.location.origin || link.target || link.hasAttribute('download')) return
     event.preventDefault()
-    if (link.href !== window.location.href) window.history.pushState(null, '', link.href)
-    setRoute(getRoute())
-    window.scrollTo(0, 0)
+    navigateTo(link.href)
   }
 
   const endSession = useCallback((expired = false) => {
@@ -68,7 +73,7 @@ function App() {
     <>
       <header className="top">
         <div className="top-inner">
-          <a className="brand" href="/#registrera" onClick={navigate} aria-label="Recordstore, registrera utgåva">
+          <a className="brand" href="/registrera" onClick={navigate} aria-label="Recordstore, registrera utgåva">
             <Disc3 size={27} strokeWidth={2.2} /><span>recordstore<span className="registered">®</span></span>
           </a>
           <span className="header-label">BUTIKSADMIN</span>
@@ -88,13 +93,14 @@ function App() {
         </section>
 
         <nav className="navigation" aria-label="Katalog och lager">
-          <a href="/#registrera" aria-current={route.pathname === '/' || route.pathname === '/registrera/manuellt' ? 'page' : undefined}><ArrowDownToLine size={17} />Registrera skivor</a>
+          <a href="/registrera" aria-current={route.pathname === '/registrera' ? 'page' : route.pathname.startsWith('/registrera/') ? 'location' : undefined}><ArrowDownToLine size={17} />Registrera skivor</a>
           <a href="/#produkt-lager" aria-current={route.pathname === '/produkt-lager' ? 'page' : undefined}><PackageSearch size={18} />Produkt &amp; lager</a>
           <CampaignNavigation pathname={route.pathname} />
         </nav>
 
         {notice && <p className="error session-notice" role="alert">{notice}</p>}
         <Workspace key={workspaceKey} route={route} token={session?.token} onLogin={() => setLoginOpen(true)} onExpire={expireSession}
+          onStockNavigation={() => navigateTo('/#produkt-lager')}
           removalConfirmation={{
             skip: session?.skipCampaignRemovalConfirmation ?? false,
             skipForSession: () => setSession(current => current && current === session
@@ -116,11 +122,12 @@ function App() {
   )
 }
 
-function Workspace({ route, token, onLogin, onExpire, removalConfirmation }: {
+function Workspace({ route, token, onLogin, onExpire, onStockNavigation, removalConfirmation }: {
   route: Route
   token?: string
   onLogin: () => void
   onExpire: () => void
+  onStockNavigation: () => void
   removalConfirmation: CampaignRemovalConfirmation
 }) {
   const { pathname, campaignId } = route
@@ -239,12 +246,20 @@ function Workspace({ route, token, onLogin, onExpire, removalConfirmation }: {
     setProduct(null)
     setStock(null)
     setLookupError('')
-    window.location.hash = 'produkt-lager'
+    onStockNavigation()
   }
 
   return (
     <>
-      <div className="workspace registration-layout" hidden={pathname === '/registrera/manuellt' || pathname === '/produkt-lager' || pathname.startsWith('/kampanjer')}>
+      {pathname === '/registrera' && <section className="form-panel" aria-labelledby="registration-start-heading">
+        <span className="section-icon"><ArrowDownToLine size={22} /></span>
+        <h2 id="registration-start-heading">Registrera skivor</h2>
+        <div className="form-actions wizard-actions">
+          <a className="primary" href="/registrera/discogs">Registrera via Discogs <ArrowRight size={17} aria-hidden="true" /></a>
+          <a className="primary" href="/registrera/manuellt">Registrera manuellt <ArrowRight size={17} aria-hidden="true" /></a>
+        </div>
+      </section>}
+      <div className="workspace registration-layout" hidden={pathname !== '/registrera/discogs'}>
         <StockRegistrationWizard token={token} onLogin={onLogin} onExpire={onExpire} onStock={showStockLookup} />
         <aside className="help-panel">
           <h2>Välj rätt version</h2>
