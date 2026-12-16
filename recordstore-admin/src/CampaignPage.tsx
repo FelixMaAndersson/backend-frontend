@@ -12,6 +12,10 @@ interface CampaignProduct {
   value: string
 }
 
+type SavedCampaign =
+  | { id: number; name: string }
+  | { name: string; addedCount: number; alreadyIncluded: Pick<Product, 'id' | 'albumTitle'>[] }
+
 const discountLabels = {
   PERCENTAGE: 'Rabatt (%)',
   FIXED_AMOUNT: 'Rabatt (kr)',
@@ -58,13 +62,14 @@ export function CampaignPage({ token, onLogin, onExpire }: {
   const [products, setProducts] = useState<CampaignProduct[]>([])
   const [existingCampaign, setExistingCampaign] = useState<Campaign | null>(null)
   const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState<{ id: number; name: string; addedCount?: number } | null>(null)
+  const [saved, setSaved] = useState<SavedCampaign | null>(null)
   const [error, setError] = useState('')
   const inFlight = useRef(false)
   const selectedIds = new Set(products.map(row => row.product.id))
   const existingProductIds = new Set(existingCampaign?.products.map(product => product.productId))
   const productsToSave = products.filter(row => !existingProductIds.has(row.product.id))
-  const alreadyIncludedCount = products.length - productsToSave.length
+  const alreadyIncluded = products.filter(row => existingProductIds.has(row.product.id))
+  const alreadyIncludedCount = alreadyIncluded.length
 
   function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -118,8 +123,12 @@ export function CampaignPage({ token, onLogin, onExpire }: {
       }))
 
       if (existingCampaign) {
-        const { id, name } = await addCampaignProducts(existingCampaign.id, campaignProducts, token)
-        setSaved({ id, name, addedCount: campaignProducts.length })
+        const { name } = await addCampaignProducts(existingCampaign.id, campaignProducts, token)
+        setSaved({
+          name,
+          addedCount: campaignProducts.length,
+          alreadyIncluded: alreadyIncluded.map(({ product }) => ({ id: product.id, albumTitle: product.albumTitle })),
+        })
         setExistingCampaign(null)
       } else {
         const { id } = await createCampaign({ name, startDate, endDate, products: campaignProducts }, token)
@@ -219,11 +228,12 @@ export function CampaignPage({ token, onLogin, onExpire }: {
             </button>
           </div>
           {error && <p role="alert" className="error">{error}</p>}
-          {saved && <p role="status" className="campaign-saved">
-            {saved.addedCount
-              ? <>{saved.addedCount} {saved.addedCount === 1 ? 'skiva' : 'skivor'} lades till i <strong>{saved.name}</strong>.</>
-              : <>Kampanjen <strong>{saved.name}</strong> skapades (ID #{saved.id}).</>}
-          </p>}
+          {saved && <div role="status" className="campaign-saved">
+            {'addedCount' in saved ? <>
+              <p>{saved.addedCount} {saved.addedCount === 1 ? 'skiva' : 'skivor'} lades till i <strong>{saved.name}</strong>.</p>
+              {saved.alreadyIncluded.map(product => <p key={product.id}>{product.albumTitle} finns redan i kampanjen.</p>)}
+            </> : <p>Kampanjen <strong>{saved.name}</strong> skapades (ID #{saved.id}).</p>}
+          </div>}
         </form>
       </section>
     </div>
